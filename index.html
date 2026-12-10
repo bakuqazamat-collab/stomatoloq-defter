@@ -100,7 +100,7 @@ p.note{color:var(--text2);font-size:15px;margin-top:12px}
 </head>
 <body>
 <header>
-  <div class="top"><h1>🏎️ Turbo Yarış</h1><span><button class="ghost" id="openDesign">🎨</button> <button class="ghost" id="openBackup">💾 Nüsxə</button></span></div>
+  <div class="top"><h1>🏎️ Turbo Yarış</h1><span><button class="ghost" id="openSync">☁️</button> <button class="ghost" id="openDesign">🎨</button> <button class="ghost" id="openBackup">💾</button></span></div>
   <div class="sum">
     <div><span id="countLabel">Qeydlər</span><b id="count">0</b></div>
     <div>Ödənilib<b id="paidSum">0 ₼</b></div>
@@ -169,7 +169,25 @@ p.note{color:var(--text2);font-size:15px;margin-top:12px}
   <div class="frame"><img id="big" alt="Rentgen şəkli"></div>
   <div class="bar"><button type="button" id="closeViewer">Geri</button><button type="button" id="delPhoto">Şəkli sil</button></div>
 </div>
+<div class="screen" id="sync" hidden>
+  <div>
+    <h2>Sinxronizasiya</h2>
+    <p class="note">Eyni e-poçt və parolla daxil olan bütün cihazlar eyni qeydləri görür.</p>
+    <p class="note"><b id="syncState"></b></p>
+    <p class="note" id="who"></p>
+    <form id="loginBox" novalidate>
+      <label for="email">E-poçt</label>
+      <input id="email" type="email" autocomplete="username" autocapitalize="off">
+      <label for="password">Proqramın parolu</label>
+      <input id="password" type="password" autocomplete="current-password">
+      <button class="big main" id="loginBtn">Daxil ol</button>
+    </form>
+    <button type="button" class="big danger" id="logout" hidden>Hesabdan çıx</button>
+    <button type="button" class="big plain" id="closeSync">Geri</button>
+  </div>
+</div>
 <div id="toast" hidden></div>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -160,7 +160,7 @@ function openScreen(id) {
   $(id).scrollTop = 0;
   history.pushState({ screen: id }, '');
 }
-function hideScreens() { $('form').hidden = $('backup').hidden = $('design').hidden = $('viewer').hidden = true; }
+function hideScreens() { $('form').hidden = $('backup').hidden = $('design').hidden = $('viewer').hidden = $('sync').hidden = true; }
 const closeScreen = () => history.back();
 addEventListener('popstate', () => {
   // «Geri» şəkildən formaya qaytarır, yazılanlar itmir.
@@ -191,16 +191,20 @@ function shrink(file) {
   return new Promise((ok, fail) => {
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
-      const k = Math.min(1, 2000 / Math.max(img.width, img.height));
       const c = document.createElement('canvas');
-      c.width = Math.round(img.width * k);
-      c.height = Math.round(img.height * k);
-      const g = c.getContext('2d');
-      g.fillStyle = '#000';
-      g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(img, 0, 0, c.width, c.height);
+      let side = 2000, data;
+      do {
+        const k = Math.min(1, side / Math.max(img.width, img.height));
+        c.width = Math.round(img.width * k);
+        c.height = Math.round(img.height * k);
+        const g = c.getContext('2d');
+        g.fillStyle = '#000';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        data = c.toDataURL('image/jpeg', 0.85);
+        side = Math.round(side * 0.85);
+      } while (data.length > 850000 && side > 500);
       URL.revokeObjectURL(url);
-      const data = c.toDataURL('image/jpeg', 0.88);
       data.startsWith('data:image/') ? ok(data) : fail(new Error('boş'));
     };
     img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('şəkil deyil')); };
@@ -264,6 +268,7 @@ async function removePhoto() {
     else {
       const id = viewing.id;
       await write((s, p) => p.delete(id));
+      Sync.remove(null, [id]);
       await loadMarks();
       render();
     }
@@ -308,10 +313,12 @@ async function save(event) {
   };
   saving = true;
   try {
+    const added = pending.map(photo => ({ ...photo, recordId: r.id }));
     await write((s, p) => {
       s.put(r);
-      for (const photo of pending) p.put({ ...photo, recordId: r.id });
+      for (const photo of added) p.put(photo);
     });
+    Sync.push([r], added);
     pending = [];
     records = await readAll();
     await loadMarks();
@@ -328,6 +335,7 @@ async function remove() {
     const id = editing.id;
     const photos = await photosOf(id);
     await write((s, p) => { s.delete(id); for (const photo of photos) p.delete(photo.id); });
+    Sync.remove(id, photos.map(photo => photo.id));
     records = await readAll();
     await loadMarks();
     closeScreen();
@@ -386,6 +394,7 @@ async function restore(file) {
   const fresh = incoming.filter(r => !have.has(r.id) || (r.updated || 0) > (have.get(r.id).updated || 0));
   try {
     await write((s, p) => { fresh.forEach(r => s.put(r)); photos.forEach(x => p.put(x)); });
+    Sync.push(fresh, photos);
     records = await readAll();
     await loadMarks();
     render();
@@ -450,6 +459,7 @@ async function start() {
   $('restore').onclick = () => $('file').click();
   $('file').onchange = () => { if ($('file').files[0]) restore($('file').files[0]); $('file').value = ''; };
   render();
+  Sync.init();
 }
 start();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
