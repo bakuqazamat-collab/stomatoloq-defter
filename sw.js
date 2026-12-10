@@ -1,5 +1,5 @@
 // İnternetsiz işləmək üçün. Proqramı yeniləyəndə VERSION-u artır.
-const VERSION = 'defter-v4';
+const VERSION = 'defter-v5';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
