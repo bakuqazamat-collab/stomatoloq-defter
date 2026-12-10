@@ -70,21 +70,23 @@ function toast(text) {
 
 /* ---------- siyahı ---------- */
 const MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'İyun', 'İyul', 'Avqust', 'Sentyabr', 'Oktyabr', 'Noyabr', 'Dekabr'];
-// Bir sətir: ad, görülən iş, tarix, məbləğ, verilən pul, borc.
+// Cədvəlin bir sətri: ad, görülən iş, məbləğ, verilən pul, tarix.
+const num = q => (q / 100).toFixed(q % 100 ? 2 : 0);
+function tableHead() {
+  const row = el('div', 'tr th');
+  for (const [text, cls] of [['Xəstə', ''], ['Görülən iş', ''], ['Məbləğ', 'num'], ['Verilib', 'num'], ['Tarix', 'date']]) {
+    row.append(el('span', cls, text));
+  }
+  return row;
+}
 function item(r) {
-  const row = el('button', 'item');
-  const initials = r.name.split(' ').slice(0, 2).map(w => [...w][0].toLocaleUpperCase('az')).join('');
-  const hue = [...norm(r.name)].reduce((s, c) => (s * 31 + c.codePointAt(0)) % 360, 0);
-  const ava = el('span', 'ava', initials);
-  ava.style.background = `hsl(${hue} 70% 90%)`;
-  ava.style.color = `hsl(${hue} 55% 30%)`;
-  const info = el('span', 'info');
-  info.append(el('span', 'name', r.name), el('span', 'work', r.work), el('span', 'date', showDate(r.date)));
-  const cash = el('span', 'cash');
   const debt = r.price - r.paid;
-  cash.append(el('span', 'price', money(r.price)), el('span', 'given', 'Verilib: ' + money(r.paid)),
-    el('span', debt > 0 ? 'badge owe' : 'badge', debt > 0 ? 'Borc: ' + money(debt) : '✓ Ödənilib'));
-  row.append(ava, info, cash);
+  const row = el('button', debt > 0 ? 'tr owe' : 'tr');
+  const paid = el('span', 'num paid', num(r.paid));
+  if (debt > 0) paid.append(el('small', '', 'borc ' + num(debt)));
+  const [y, m, d] = r.date.split('-');
+  row.append(el('span', 'name', r.name), el('span', 'work', r.work), el('span', 'num', num(r.price)),
+    paid, el('span', 'date', `${d}.${m}.${y.slice(2)}`));
   row.onclick = () => openForm(r);
   return row;
 }
@@ -113,6 +115,7 @@ function render() {
       const inMonth = rows.filter(x => x.date.startsWith(key)).length;
       head.append(el('span', '', `${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`), el('span', '', `${inMonth} qeyd`));
       table = el('div', 'table');
+      table.append(tableHead());
       list.append(head, table);
     }
     table.append(item(r));
@@ -131,7 +134,7 @@ function openScreen(id) {
   $(id).scrollTop = 0;
   history.pushState({ screen: id }, '');
 }
-function hideScreens() { $('form').hidden = $('backup').hidden = true; }
+function hideScreens() { $('form').hidden = $('backup').hidden = $('design').hidden = true; }
 const closeScreen = () => history.back();
 addEventListener('popstate', hideScreens);
 
@@ -258,8 +261,18 @@ function renderWarn() {
   $('warnText').textContent = `${days} gündür ehtiyat nüsxə saxlanılmayıb.`;
 }
 
+/* ---------- dizayn ---------- */
+const THEMES = { zumrud: '#0d9488', gece: '#12162a', kagiz: '#6b3f22', gul: '#a21caf' };
+function setTheme(name) {
+  if (!THEMES[name]) name = 'zumrud';
+  document.documentElement.dataset.theme = name;
+  document.querySelector('meta[name=theme-color]').content = THEMES[name];
+  for (const b of $('themes').children) b.classList.toggle('on', b.dataset.t === name);
+}
+
 /* ---------- başlanğıc ---------- */
 async function start() {
+  setTheme(pref.get('theme'));
   try {
     db = await openDb();
     records = await readAll();
@@ -279,6 +292,12 @@ async function start() {
   $('full').onclick = () => { $('paid').value = $('price').value; debtLine(); };
   $('openBackup').onclick = $('warnBtn').onclick = () => { showLast(); openScreen('backup'); };
   $('share').onclick = share;
+  $('openDesign').onclick = () => openScreen('design');
+  $('closeDesign').onclick = closeScreen;
+  $('themes').onclick = e => {
+    const b = e.target.closest('button');
+    if (b) { pref.set('theme', b.dataset.t); setTheme(b.dataset.t); closeScreen(); }
+  };
   $('download').onclick = download;
   $('restore').onclick = () => $('file').click();
   $('file').onchange = () => { if ($('file').files[0]) restore($('file').files[0]); $('file').value = ''; };
