@@ -1,21 +1,28 @@
 'use strict';
 const $ = id => document.getElementById(id);
 let db, records = [], editing = null, shown = 100, saving = false;
+let withPhoto = new Set(), pending = [], formNo = 0, reading = 0, viewing = null;
 
 /* ---------- yaddaş (IndexedDB) ---------- */
 function openDb() {
   return new Promise((ok, fail) => {
-    const r = indexedDB.open('stomatoloq', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('records', { keyPath: 'id' });
-    r.onsuccess = () => ok(r.result);
+    const r = indexedDB.open('stomatoloq', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('records')) d.createObjectStore('records', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('photos')) {
+        d.createObjectStore('photos', { keyPath: 'id' }).createIndex('recordId', 'recordId');
+      }
+    };
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); };
     r.onerror = () => fail(r.error);
   });
 }
 // Yazı yalnız tranzaksiya tam bitəndə uğurlu sayılır.
 function write(action) {
   return new Promise((ok, fail) => {
-    const t = db.transaction('records', 'readwrite');
-    action(t.objectStore('records'));
+    const t = db.transaction(['records', 'photos'], 'readwrite');
+    action(t.objectStore('records'), t.objectStore('photos'));
     t.oncomplete = ok;
     t.onerror = t.onabort = () => fail(t.error);
   });
@@ -24,6 +31,25 @@ function readAll() {
   return new Promise((ok, fail) => {
     const r = db.transaction('records').objectStore('records').getAll();
     r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+}
+function request(r) {
+  return new Promise((ok, fail) => { r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });
+}
+const photoStore = () => db.transaction('photos').objectStore('photos');
+const photosOf = recordId => request(photoStore().index('recordId').getAll(recordId));
+const allPhotos = () => request(photoStore().getAll());
+// Hansı qeyddə şəkil var (şəkillərin özünü yükləmədən).
+function loadMarks() {
+  return new Promise((ok, fail) => {
+    const found = new Set(), r = photoStore().index('recordId').openKeyCursor();
+    r.onsuccess = () => {
+      const c = r.result;
+      if (!c) { withPhoto = found; ok(); return; }
+      found.add(c.key);
+      c.continue();
+    };
     r.onerror = () => fail(r.error);
   });
 }
@@ -85,7 +111,7 @@ function item(r) {
   const paid = el('span', 'num paid', num(r.paid));
   if (debt > 0) paid.append(el('small', '', 'borc ' + num(debt)));
   const [y, m, d] = r.date.split('-');
-  row.append(el('span', 'name', r.name), el('span', 'work', r.work), el('span', 'num', num(r.price)),
+  row.append(el('span', 'name', withPhoto.has(r.id) ? r.name + ' 📷' : r.name), el('span', 'work', r.work), el('span', 'num', num(r.price)),
     paid, el('span', 'date', `${d}.${m}.${y.slice(2)}`));
   row.onclick = () => openForm(r);
   return row;
@@ -134,9 +160,13 @@ function openScreen(id) {
   $(id).scrollTop = 0;
   history.pushState({ screen: id }, '');
 }
-function hideScreens() { $('form').hidden = $('backup').hidden = $('design').hidden = true; }
+function hideScreens() { $('form').hidden = $('backup').hidden = $('design').hidden = $('viewer').hidden = true; }
 const closeScreen = () => history.back();
-addEventListener('popstate', hideScreens);
+addEventListener('popstate', () => {
+  // «Geri» şəkildən formaya qaytarır, yazılanlar itmir.
+  if (!$('viewer').hidden) $('viewer').hidden = true;
+  else hideScreens();
+});
 
 function openForm(r) {
   editing = r || null;
@@ -149,7 +179,97 @@ function openForm(r) {
   $('del').hidden = !r;
   $('names').textContent = '';
   debtLine();
+  pending = [];
+  formNo++;
+  showPhotos();
   openScreen('form');
+}
+
+/* ---------- rentgen şəkilləri ---------- */
+// Şəkil kiçildilir ki, telefonda az yer tutsun, amma rentgen aydın qalsın.
+function shrink(file) {
+  return new Promise((ok, fail) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k);
+      c.height = Math.round(img.height * k);
+      const g = c.getContext('2d');
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const data = c.toDataURL('image/jpeg', 0.88);
+      data.startsWith('data:image/') ? ok(data) : fail(new Error('boş'));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('şəkil deyil')); };
+    img.src = url;
+  });
+}
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+async function addPhotos(files) {
+  const no = formNo;
+  reading++;
+  try {
+    for (const f of files) {
+      try {
+        const data = await shrink(f);
+        if (no !== formNo) return;
+        pending.push({ id: newId(), created: Date.now(), data });
+      } catch { toast('Bu şəkil açılmadı'); }
+    }
+  } finally { reading--; }
+  showPhotos();
+}
+function thumb(photo, label) {
+  const b = el('button', 'thumb');
+  b.type = 'button';
+  const img = el('img');
+  img.src = photo.data;
+  img.alt = 'Rentgen';
+  b.append(img, el('small', '', label));
+  b.onclick = () => openViewer(photo);
+  return b;
+}
+// Bu qeydin şəkilləri və eyni xəstənin əvvəlki şəkilləri.
+async function showPhotos() {
+  const no = formNo, name = norm($('name').value);
+  const ids = new Set(editing ? [editing.id] : []);
+  if (name) for (const r of records) if (norm(r.name) === name) ids.add(r.id);
+  const saved = [];
+  try {
+    for (const id of ids) if (withPhoto.has(id)) saved.push(...await photosOf(id));
+  } catch { toast('Şəkillər açılmadı'); }
+  if (no !== formNo || name !== norm($('name').value)) return;
+  const box = $('photos');
+  box.textContent = '';
+  for (const p of pending) box.append(thumb(p, 'Yeni'));
+  for (const p of saved.sort((a, b) => b.created - a.created)) {
+    const r = records.find(x => x.id === p.recordId);
+    box.append(thumb(p, r ? showDate(r.date) : ''));
+  }
+}
+function openViewer(photo) {
+  viewing = photo;
+  $('big').src = photo.data;
+  $('big').classList.remove('zoom');
+  openScreen('viewer');
+}
+async function removePhoto() {
+  if (!viewing || !confirm('Bu şəkil silinsin?')) return;
+  const i = pending.indexOf(viewing);
+  try {
+    if (i >= 0) pending.splice(i, 1);
+    else {
+      const id = viewing.id;
+      await write((s, p) => p.delete(id));
+      await loadMarks();
+      render();
+    }
+    closeScreen();
+    showPhotos();
+  } catch { alert('Silinmədi, yenidən cəhd edin.'); }
 }
 function debtLine() {
   const a = toQepik($('price').value), b = toQepik($('paid').value), line = $('debtLine');
@@ -167,19 +287,20 @@ function suggest() {
   for (const n of names.slice(0, 5)) {
     const b = el('button', '', n);
     b.type = 'button';
-    b.onclick = () => { $('name').value = n; box.textContent = ''; };
+    b.onclick = () => { $('name').value = n; box.textContent = ''; showPhotos(); };
     box.append(b);
   }
 }
 async function save(event) {
   event.preventDefault();
   if (saving) return;
+  if (reading) { toast('Şəkil yüklənir, bir az gözləyin'); return; }
   const name = $('name').value.replace(/\s+/g, ' ').trim();
   const price = toQepik($('price').value), paid = toQepik($('paid').value);
   if (!name) { toast('Xəstənin adını yazın'); $('name').focus(); return; }
   if (price === null || paid === null) { toast('Pulu yalnız rəqəmlə yazın'); return; }
   const r = {
-    id: editing ? editing.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    id: editing ? editing.id : newId(),
     created: editing ? editing.created : Date.now(),
     updated: Date.now(),
     name, work: $('work').value.trim(), price, paid,
@@ -187,8 +308,13 @@ async function save(event) {
   };
   saving = true;
   try {
-    await write(s => s.put(r));
+    await write((s, p) => {
+      s.put(r);
+      for (const photo of pending) p.put({ ...photo, recordId: r.id });
+    });
+    pending = [];
     records = await readAll();
+    await loadMarks();
     closeScreen();
     render();
     toast('✓ Yadda saxlanıldı');
@@ -197,11 +323,13 @@ async function save(event) {
   } finally { saving = false; }
 }
 async function remove() {
-  if (!editing || !confirm(`${editing.name}: bu qeyd silinsin? Geri qaytarmaq olmayacaq.`)) return;
+  if (!editing || !confirm(`${editing.name}: bu qeyd və onun şəkilləri silinsin? Geri qaytarmaq olmayacaq.`)) return;
   try {
     const id = editing.id;
-    await write(s => s.delete(id));
+    const photos = await photosOf(id);
+    await write((s, p) => { s.delete(id); for (const photo of photos) p.delete(photo.id); });
     records = await readAll();
+    await loadMarks();
     closeScreen();
     render();
     toast('Qeyd silindi');
@@ -209,13 +337,20 @@ async function remove() {
 }
 
 /* ---------- ehtiyat nüsxə ---------- */
-function backupFile() {
-  const text = JSON.stringify({ app: 'stomatoloq', version: 1, saved: new Date().toISOString(), records });
-  return new File([text], `defter-${today()}.json`, { type: 'application/json' });
+async function backupFile() {
+  const head = JSON.stringify({ app: 'stomatoloq', version: 2, saved: new Date().toISOString(), records });
+  // Şəkillər hissə-hissə yazılır ki, fayl böyük olanda yaddaş çatsın.
+  const parts = [head.slice(0, -1), ',"photos":['];
+  (await allPhotos()).forEach((p, i) => parts.push((i ? ',' : '') + JSON.stringify(p)));
+  parts.push(']}');
+  return new File(parts, `defter-${today()}.json`, { type: 'application/json' });
 }
 function backupDone() { pref.set('lastBackup', String(Date.now())); renderWarn(); showLast(); }
-function download() {
-  const f = backupFile(), a = el('a');
+async function download() {
+  let f;
+  try { f = await backupFile(); }
+  catch { alert('Nüsxə hazırlanmadı, yenidən cəhd edin.'); return; }
+  const a = el('a');
   a.href = URL.createObjectURL(f);
   a.download = f.name;
   a.click();
@@ -225,7 +360,9 @@ function download() {
 }
 async function share() {
   // Bəzi telefonlar .json faylı göndərmir, ona görə mətn faylı kimi göndərilir.
-  const f = new File([backupFile()], `defter-${today()}.txt`, { type: 'text/plain' });
+  let f;
+  try { f = new File([await backupFile()], `defter-${today()}.txt`, { type: 'text/plain' }); }
+  catch { alert('Nüsxə hazırlanmadı, yenidən cəhd edin.'); return; }
   if (!navigator.canShare || !navigator.canShare({ files: [f] })) return download();
   try { await navigator.share({ files: [f] }); backupDone(); }
   catch (e) { if (e.name !== 'AbortError') download(); }
@@ -233,19 +370,24 @@ async function share() {
 const valid = r => r && typeof r.id === 'string' && typeof r.name === 'string' && typeof r.work === 'string'
   && Number.isInteger(r.price) && Number.isInteger(r.paid) && /^\d{4}-\d{2}-\d{2}$/.test(r.date);
 
+const validPhoto = p => p && typeof p.id === 'string' && typeof p.recordId === 'string'
+  && typeof p.data === 'string' && p.data.startsWith('data:image/');
+
 // Qaytarma heç nəyi silmir: yalnız çatışmayanları və daha yeni olanları əlavə edir.
 async function restore(file) {
-  let incoming;
+  let incoming, photos;
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'stomatoloq' || !Array.isArray(data.records)) throw new Error();
     incoming = data.records.filter(valid);
+    photos = (Array.isArray(data.photos) ? data.photos : []).filter(validPhoto);
   } catch { alert('Bu fayl dəftərin nüsxəsi deyil.'); return; }
   const have = new Map(records.map(r => [r.id, r]));
   const fresh = incoming.filter(r => !have.has(r.id) || (r.updated || 0) > (have.get(r.id).updated || 0));
   try {
-    await write(s => fresh.forEach(r => s.put(r)));
+    await write((s, p) => { fresh.forEach(r => s.put(r)); photos.forEach(x => p.put(x)); });
     records = await readAll();
+    await loadMarks();
     render();
     alert(`Hazırdır. Qaytarılan qeyd sayı: ${fresh.length}`);
   } catch { alert('Qaytarmaq alınmadı, yenidən cəhd edin.'); }
@@ -276,6 +418,7 @@ async function start() {
   try {
     db = await openDb();
     records = await readAll();
+    await loadMarks();
   } catch {
     $('list').textContent = 'Yaddaş açılmadı. Proqramı bağlayıb yenidən açın. Gizli (inkognito) rejimdə işləmir.';
     $('add').hidden = true;
@@ -287,7 +430,12 @@ async function start() {
   $('f').onsubmit = save;
   $('cancel').onclick = $('closeBackup').onclick = closeScreen;
   $('del').onclick = remove;
-  $('name').oninput = suggest;
+  $('name').oninput = () => { suggest(); showPhotos(); };
+  $('addPhoto').onclick = () => $('photoFile').click();
+  $('photoFile').onchange = () => { addPhotos([...$('photoFile').files]); $('photoFile').value = ''; };
+  $('closeViewer').onclick = closeScreen;
+  $('delPhoto').onclick = removePhoto;
+  $('big').onclick = () => $('big').classList.toggle('zoom');
   $('price').oninput = $('paid').oninput = debtLine;
   $('full').onclick = () => { $('paid').value = $('price').value; debtLine(); };
   $('openBackup').onclick = $('warnBtn').onclick = () => { showLast(); openScreen('backup'); };

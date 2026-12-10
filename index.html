@@ -85,6 +85,17 @@ p.note{color:var(--text2);font-size:15px;margin-top:12px}
 [data-theme=kagiz] .add,[data-theme=kagiz] #q,[data-theme=kagiz] .sum div{border-radius:6px}
 @media (max-width:559px){[data-theme=kagiz] .tr{font-size:12px;grid-template-columns:minmax(0,1.45fr) minmax(0,1.15fr) minmax(0,.85fr) minmax(0,.8fr) 50px}[data-theme=kagiz] .tr>span{padding-left:4px;padding-right:4px}[data-theme=kagiz] .tr>span:first-child{padding-left:7px}[data-theme=kagiz] .th{font-size:10px}[data-theme=kagiz] .date{font-size:10px}}
 [data-theme=gul]{--ink:#33123d;--text2:#6d4577;--mut:#97749f;--brand:#a21caf;--bg:#fbf1fa;--card:#fff;--soft:#f3ddf4;--line:#f0dcf1;--th:#f9e8f8;--red:#e11d48;--green:#0f7a55;--owe:#fff1f5;--r:24px;--head:linear-gradient(140deg,#fb7185,#d946ef 50%,#6d28d9);--btn:linear-gradient(135deg,#ec4899,#7c3aed);--btnink:#fff}
+.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.thumb{padding:0;overflow:hidden;background:#000;border-radius:12px}
+.thumb img{display:block;width:100%;aspect-ratio:1;object-fit:cover}
+.thumb small{display:block;background:var(--card);padding:3px;font-size:11px;color:var(--mut)}
+.viewer{position:fixed;inset:0;z-index:8;background:#000;display:flex;flex-direction:column}
+.frame{flex:1;overflow:auto;display:flex}
+.frame img{margin:auto;max-width:100%;max-height:100%;object-fit:contain}
+.frame img.zoom{max-width:none;max-height:none;width:250%}
+.bar{display:flex;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+.bar button{flex:1;background:#262626;color:#fff;font-weight:700}
+.bar #delPhoto{color:#ff8a8a}
 </style>
 </head>
 <body>
@@ -120,6 +131,10 @@ p.note{color:var(--text2);font-size:15px;margin-top:12px}
     <div id="debtLine"></div>
     <label for="date">Tarix</label>
     <input id="date" type="date">
+    <label>Rentgen şəkilləri</label>
+    <div class="photos" id="photos"></div>
+    <button type="button" class="big plain" id="addPhoto">📷 Rentgen şəkli əlavə et</button>
+    <input type="file" id="photoFile" accept="image/*" multiple hidden>
     <button class="big main" id="save">✓ Yadda saxla</button>
     <button type="button" class="big plain" id="cancel">Geri</button>
     <button type="button" class="big danger" id="del">Qeydi sil</button>
@@ -149,6 +164,10 @@ p.note{color:var(--text2);font-size:15px;margin-top:12px}
     </div>
     <button class="big plain" id="closeDesign">Geri</button>
   </div>
+</div>
+<div class="viewer" id="viewer" hidden>
+  <div class="frame"><img id="big" alt="Rentgen şəkli"></div>
+  <div class="bar"><button type="button" id="closeViewer">Geri</button><button type="button" id="delPhoto">Şəkli sil</button></div>
 </div>
 <div id="toast" hidden></div>
 <script src="app.js"></script>
